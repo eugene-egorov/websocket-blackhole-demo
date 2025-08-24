@@ -1,0 +1,173 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>WebSocket half-open lab + control</title>
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<style>
+  :root { --bg:#0b0b0b; --fg:#e8e8e8; }
+  body { font: 14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; margin: 20px; color:#222; }
+  h1 { margin: 0 0 8px; }
+  .grid { display:grid; grid-template-columns: 1fr 1fr; gap:16px; }
+  .card { border:1px solid #ddd; border-radius:12px; padding:12px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .badge { padding:3px 8px; border-radius:999px; background:#eee; }
+  .ok { background:#d6f5d6; }
+  .warn { background:#ffe5b4; }
+  .err { background:#ffd6d6; }
+  pre { background: var(--bg); color: var(--fg); padding:10px; border-radius:10px; height: 40vh; overflow:auto; }
+  button { padding:8px 12px; border-radius:10px; border:1px solid #ccc; background:#f8f8f8; cursor:pointer; }
+  button:disabled { opacity:.6; cursor:not-allowed; }
+  .cols { display:grid; grid-template-columns: 1fr 1fr; gap:10px; }
+  small.muted { color:#666; }
+</style>
+
+<h1>WebSocket half-open lab</h1>
+<small class="muted">
+  Left: main WS (port 8080). Right: control WS (port 9090) for blackhole + tcpdump streaming.
+</small>
+<br/><br/>
+
+<div class="grid">
+  <!-- MAIN WS -->
+  <div class="card">
+    <h3>Main channel (ws://…:8080/ws)</h3>
+    <div class="row">
+      <span>State:</span><span id="state" class="badge">CONNECTING…</span>
+      <span>Last pong:</span><span id="lastPong" class="badge">—</span>
+      <span>Clients:</span><span id="count" class="badge">?</span>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button id="btnKill" title="Server-side ws.terminate()">Server terminate()</button>
+      <button id="btnClose" title="Graceful close (1000)">Graceful close()</button>
+      <button id="btnReconnect">Reconnect</button>
+    </div>
+    <h4>Main WS log</h4>
+    <pre id="logMain"></pre>
+  </div>
+
+  <!-- CONTROL WS -->
+  <div class="card">
+    <h3>Control channel (ws://…:9090/control)</h3>
+    <div class="row">
+      <span>State:</span><span id="ctlState" class="badge">CONNECTING…</span>
+      <button id="btnCtlReconnect">Reconnect control</button>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button id="btnBHOn">blackhole ON</button>
+      <button id="btnBHOff">blackhole OFF</button>
+      <button id="btnBHStatus">status</button>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button id="btnSniffFlags">sniff flags</button>
+      <button id="btnSniffAll">sniff all</button>
+      <button id="btnSniffStop">sniff stop</button>
+    </div>
+
+    <div class="cols" style="margin-top:10px">
+      <div>
+        <h4>blackhole/status output</h4>
+        <pre id="logCtl"></pre>
+      </div>
+      <div>
+        <h4>tcpdump stream (stdout/stderr)</h4>
+        <pre id="logSniff"></pre>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+/** ---------- helpers ---------- */
+const $ = (id) => document.getElementById(id);
+function append(el, ...args) {
+  const s = args.map(a => typeof a === 'string' ? a : JSON.stringify(a)).join(' ');
+  el.textContent += s + '\n';
+  el.scrollTop = el.scrollHeight;
+}
+
+/** ---------- main WS (8080/ws) ---------- */
+const logMain = $('logMain'), stateEl = $('state'), lastPongEl = $('lastPong'), countEl = $('count');
+const btnKill = $('btnKill'), btnClose = $('btnClose'), btnReconnect = $('btnReconnect');
+
+let ws, heart, lastPong = 0;
+
+function setState(text, cls='') { stateEl.textContent = text; stateEl.className = 'badge ' + cls; }
+function setLastPong(ts) { lastPong = ts; lastPongEl.textContent = new Date(ts).toLocaleTimeString(); lastPongEl.className = 'badge ok'; }
+
+async function refreshCount() {
+  try { const r = await fetch('/api/clients'); const j = await r.json(); countEl.textContent = j.connected; }
+  catch { countEl.textContent = '—'; }
+}
+
+function connectMain() {
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+  ws = new WebSocket(`ws://${location.hostname}:${location.port || 8080}/ws`);
+
+  ws.onopen = () => {
+    setState('OPEN', 'ok'); append(logMain, 'OPEN');
+    setLastPong(Date.now());
+    heart = setInterval(() => {
+      try { ws.send('ping'); } catch {}
+      const age = Date.now() - lastPong;
+      if (age > 5000) { lastPongEl.className = 'badge warn'; setState(`OPEN (no pong ${Math.round(age/1000)}s)`, 'warn'); }
+    }, 1000);
+    refreshCount();
+  };
+  ws.onmessage = (ev) => { if (ev.data === 'pong') { setLastPong(Date.now()); setState('OPEN', 'ok'); } append(logMain, 'MSG:', ev.data); };
+  ws.onerror = (e) => append(logMain, 'ERROR', e.message || e);
+  ws.onclose = (ev) => { clearInterval(heart); append(logMain, 'CLOSE', {code:ev.code, wasClean:ev.wasClean, reason:ev.reason}); setState(`CLOSED (code ${ev.code}, clean=${ev.wasClean})`, 'err'); refreshCount(); };
+}
+
+btnKill.onclick = () => { try { ws.send('kill'); } catch {} };
+btnClose.onclick = () => { try { ws.send('close'); } catch {} };
+btnReconnect.onclick = () => { try { ws.close(); } catch {} setTimeout(connectMain, 150); };
+
+connectMain();
+setInterval(refreshCount, 2000);
+
+/** ---------- control WS (9090/control) ---------- */
+const ctlState = $('ctlState'), logCtl = $('logCtl'), logSniff = $('logSniff');
+const btnCtlReconnect = $('btnCtlReconnect');
+const btnBHOn = $('btnBHOn'), btnBHOff = $('btnBHOff'), btnBHStatus = $('btnBHStatus');
+const btnSniffFlags = $('btnSniffFlags'), btnSniffAll = $('btnSniffAll'), btnSniffStop = $('btnSniffStop');
+
+let ctl;
+
+function setCtlState(text, cls='') { ctlState.textContent = text; ctlState.className = 'badge ' + cls; }
+
+function connectCtl() {
+  if (ctl && (ctl.readyState === WebSocket.OPEN || ctl.readyState === WebSocket.CONNECTING)) return;
+  ctl = new WebSocket(`ws://${location.hostname}:9090/control`);
+
+  ctl.onopen = () => { setCtlState('OPEN', 'ok'); append(logCtl, '[ctl] OPEN'); ctl.send(JSON.stringify({op:'status'})); };
+  ctl.onerror = (e) => append(logCtl, '[ctl] ERROR', e.message || e);
+  ctl.onclose = (ev) => { setCtlState(`CLOSED (${ev.code})`, 'err'); append(logCtl, '[ctl] CLOSE', {code:ev.code}); };
+
+  ctl.onmessage = (ev) => {
+    try {
+      const m = JSON.parse(ev.data);
+      if (m.type === 'proc') {
+        const dest = (m.cmd.includes('sniff')) ? logSniff : logCtl;
+        append(dest, `[${m.cmd} ${m.stream || m.event}]`, (m.data || m.event || ''));
+      } else if (m.type === 'sniff') {
+        append(logSniff, `[sniff] ${m.event}${m.mode ? ' ' + m.mode : ''}`);
+      } else if (m.type === 'blackhole') {
+        append(logCtl, `[blackhole] ${m.event} ${m.arg||''}`);
+      } else {
+        append(logCtl, '[ctl msg]', m);
+      }
+    } catch { append(logCtl, ev.data); }
+  };
+}
+
+btnCtlReconnect.onclick = () => { try { ctl.close(); } catch {} setTimeout(connectCtl, 150); };
+
+btnBHOn.onclick = () => ctl?.send(JSON.stringify({op:'blackhole', on:true}));
+btnBHOff.onclick = () => ctl?.send(JSON.stringify({op:'blackhole', on:false}));
+btnBHStatus.onclick = () => ctl?.send(JSON.stringify({op:'status'}));
+
+btnSniffFlags.onclick = () => ctl?.send(JSON.stringify({op:'sniff', mode:'flags'}));
+btnSniffAll.onclick = () => ctl?.send(JSON.stringify({op:'sniff', mode:'all'}));
+btnSniffStop.onclick = () => ctl?.send(JSON.stringify({op:'sniffStop'}));
+
+connectCtl();
+</script>
