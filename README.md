@@ -1,3 +1,7 @@
+  A half-open TCP connection occurs when one side of a TCP session disappears without sending a FIN or RST.
+  The peer keeps the socket open, unaware of the failure.
+  This matters because it can waste resources and delay detection of network problems, especially in long-lived protocols like WebSocket.
+
   # ws-half-open-lab
 
   Docker demo for **WebSocket failure modes**:
