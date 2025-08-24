@@ -80,25 +80,5 @@ ws-half-open-lab
   - **blackhole ON/OFF** → iptables DROP toggle for MAIN port.
   - **sniff flags/all/stop** → start/stop tcpdump streaming into the right log column.
 
-  ## Git push
-
-  Create a new GitHub repo and push:
-  ```bash
-  git init
-  git add .
-  git commit -m "Initial commit: WebSocket half-open lab"
-  git branch -M main
-  # SSH (recommended)
-  git remote add origin git@github.com:<your-user>/ws-half-open-lab.git
-  # or HTTPS (with PAT if 2FA enabled)
-  # git remote add origin https://github.com/<your-user>/ws-half-open-lab.git
-  git push -u origin main
-  ```
-
-  Or with GitHub CLI:
-  ```bash
-  gh repo create ws-half-open-lab --public --source . --remote origin --push
-  ```
-
   ## License
   MIT
